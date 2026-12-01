@@ -39,12 +39,14 @@ from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
+# Keep the same random seed so the split and results can be repeated.
 RANDOM_STATE = 42
 TARGET_CLASSIFICATION = "type"
 TARGET_REGRESSION = "frp"
 MINORITY_CLASS = 3
 
 
+# Read the CSV file path and output folder from the command line.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train SC5313 lab-plan models.")
     parser.add_argument(
@@ -62,6 +64,8 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+# Prepare date and time columns as useful numeric features.
+# Also remove columns that have the same value in every row.
 def engineer_features(frame: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     """Create numeric date/time features and remove constant predictors."""
     data = frame.copy()
@@ -93,6 +97,8 @@ def engineer_features(frame: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     return data, constant_columns
 
 
+# Prepare numeric and text columns separately.
+# Numeric values are filled and scaled; text values are filled and one-hot encoded.
 def make_preprocessor(features: pd.DataFrame, *, multinomial: bool = False) -> ColumnTransformer:
     numeric_columns = features.select_dtypes(include=["number", "bool"]).columns.tolist()
     categorical_columns = [
@@ -121,6 +127,8 @@ def make_preprocessor(features: pd.DataFrame, *, multinomial: bool = False) -> C
     return ColumnTransformer(transformers=transformers, remainder="drop")
 
 
+# Join preprocessing and the chosen algorithm into one safe pipeline.
+# This makes sure preprocessing is learned from training data only.
 def make_pipeline(features: pd.DataFrame, estimator, *, multinomial: bool = False) -> Pipeline:
     return Pipeline(
         [
@@ -130,6 +138,8 @@ def make_pipeline(features: pd.DataFrame, estimator, *, multinomial: bool = Fals
     )
 
 
+# Some algorithms, especially SVM and KNN, can take a long time.
+# Use a random, class-balanced subset for those algorithms to keep the run practical.
 def limit_training_rows(
     features: pd.DataFrame,
     target: pd.Series,
@@ -151,6 +161,8 @@ def limit_training_rows(
     return subset_x, subset_y
 
 
+# List every classification algorithm required by the lab plan.
+# Each entry includes its settings and a small set of settings to compare during tuning.
 def classification_specs() -> dict:
     """All classification algorithms named in the supplied SC5313 lab plan."""
     return {
@@ -266,6 +278,8 @@ def classification_specs() -> dict:
     }
 
 
+# Calculate several scores because the target classes are not equally common.
+# Macro F1 gives each class equal importance; class 3 recall checks the rare class.
 def classification_scores(actual: pd.Series, predicted: np.ndarray) -> dict:
     report = classification_report(
         actual, predicted, output_dict=True, zero_division=0
@@ -283,6 +297,8 @@ def classification_scores(actual: pd.Series, predicted: np.ndarray) -> dict:
     }
 
 
+# Give Naive Bayes balanced sample weights so the rare class is not ignored.
+# Other algorithms use their own class_weight setting where available.
 def fit_classifier(pipe: Pipeline, features: pd.DataFrame, target: pd.Series, spec: dict) -> Pipeline:
     fit_parameters = {}
     if spec.get("balanced_nb_weights"):
@@ -295,6 +311,8 @@ def fit_classifier(pipe: Pipeline, features: pd.DataFrame, target: pd.Series, sp
     return pipe
 
 
+# Tune the selected classifier using training data only.
+# Cross-validation compares settings using Macro F1, not the final test set.
 def tune_classifier(
     name: str,
     spec: dict,
@@ -314,7 +332,7 @@ def tune_classifier(
         param_grid=spec["grid"],
         scoring="f1_macro",
         cv=StratifiedKFold(n_splits=3, shuffle=True, random_state=RANDOM_STATE),
-        n_jobs=-1,
+        n_jobs=1,
         refit=True,
         error_score="raise",
     )
@@ -338,6 +356,8 @@ def tune_classifier(
     return final_model
 
 
+# CLASSIFICATION WORKFLOW
+# Predict the category in the 'type' column.
 def run_classification(data: pd.DataFrame, output_dir: Path) -> None:
     if TARGET_CLASSIFICATION not in data.columns:
         raise ValueError(f"Required classification target '{TARGET_CLASSIFICATION}' is missing.")
@@ -346,6 +366,8 @@ def run_classification(data: pd.DataFrame, output_dir: Path) -> None:
     original_x = data.drop(columns=[TARGET_CLASSIFICATION, TARGET_REGRESSION], errors="ignore")
     x, constant_columns = engineer_features(original_x)
 
+    # Keep a separate test set for the final evaluation.
+    # Stratify keeps the rare class represented in each split.
     x_train_valid, x_test, y_train_valid, y_test = train_test_split(
         x,
         y,
@@ -362,6 +384,7 @@ def run_classification(data: pd.DataFrame, output_dir: Path) -> None:
         random_state=RANDOM_STATE,
     )
 
+    # Train and compare every classification algorithm on the validation set.
     specs = classification_specs()
     validation_rows = []
     for name, spec in specs.items():
@@ -384,12 +407,14 @@ def run_classification(data: pd.DataFrame, output_dir: Path) -> None:
     if not validation_rows:
         raise RuntimeError("No classification model completed successfully.")
 
+    # Save the comparison so it can be shown in the project output screenshots.
     validation_results = pd.DataFrame(validation_rows).sort_values(
         ["f1_macro", "class_3_recall", "f1_weighted"],
         ascending=False,
     )
     validation_results.to_csv(output_dir / "classification_validation_results.csv", index=False)
 
+    # Select the model with the lowest validation RMSE, then tune its settings.
     best_name = validation_results.iloc[0]["model"]
     print(f"Selected classifier using validation Macro F1: {best_name}")
     best_spec = specs[best_name]
@@ -402,6 +427,7 @@ def run_classification(data: pd.DataFrame, output_dir: Path) -> None:
     best_model = clone(best_model)
     fit_classifier(best_model, final_fit_x, final_fit_y, best_spec)
 
+    # Test the chosen model once on data that was not used for selection or tuning.
     test_predictions = best_model.predict(x_test)
     test_scores = classification_scores(y_test, test_predictions)
     pd.DataFrame([{"selected_model": best_name, **test_scores}]).to_csv(
@@ -436,6 +462,8 @@ def run_classification(data: pd.DataFrame, output_dir: Path) -> None:
     print("Classification results saved in:", output_dir.resolve())
 
 
+# List the regression algorithms from the lab plan.
+# Regression predicts a number, so we use 'frp' as its target.
 def regression_specs() -> dict:
     """Regression algorithms explicitly covered by the lab plan."""
     return {
@@ -468,6 +496,8 @@ def regression_specs() -> dict:
     }
 
 
+# Regression scores measure the size of prediction errors.
+# Lower MAE/RMSE is better; R2 closer to 1 is better.
 def regression_scores(actual: pd.Series, predicted: np.ndarray) -> dict:
     mse = mean_squared_error(actual, predicted)
     return {
@@ -478,6 +508,8 @@ def regression_scores(actual: pd.Series, predicted: np.ndarray) -> dict:
     }
 
 
+# REGRESSION WORKFLOW
+# Predict the numerical 'frp' value. This is a separate task from classification.
 def run_regression(data: pd.DataFrame, output_dir: Path) -> None:
     if TARGET_REGRESSION not in data.columns:
         warnings.warn(
@@ -501,6 +533,7 @@ def run_regression(data: pd.DataFrame, output_dir: Path) -> None:
         random_state=RANDOM_STATE,
     )
 
+    # Compare each regression algorithm on validation data.
     specs = regression_specs()
     validation_rows = []
     for name, spec in specs.items():
@@ -525,7 +558,7 @@ def run_regression(data: pd.DataFrame, output_dir: Path) -> None:
         param_grid=best_spec["grid"],
         scoring="neg_root_mean_squared_error",
         cv=3,
-        n_jobs=-1,
+        n_jobs=1,
         refit=True,
         error_score="raise",
     )
@@ -550,6 +583,9 @@ def run_regression(data: pd.DataFrame, output_dir: Path) -> None:
     print("Regression results saved in:", output_dir.resolve())
 
 
+# MAIN PROGRAM
+# Load the dataset, then run classification and regression.
+# This script only creates output files when you run it yourself.
 def main() -> None:
     args = parse_args()
     if not args.data.is_file():
@@ -557,6 +593,7 @@ def main() -> None:
             f"Dataset not found: {args.data}. Put the CSV in the project root or pass --data."
         )
 
+    # Create the output folder only when the script is actually run.
     args.output_dir.mkdir(parents=True, exist_ok=True)
     data = pd.read_csv(args.data)
 
@@ -564,6 +601,7 @@ def main() -> None:
     print("Target classes:", data[TARGET_CLASSIFICATION].value_counts().sort_index().to_dict())
     print("Models are being evaluated; generated files will be written to output/.")
 
+    # Run both project tasks and save their results in output/.
     run_classification(data, args.output_dir)
     run_regression(data, args.output_dir)
     print("All requested experiments completed.")
