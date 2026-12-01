@@ -166,6 +166,7 @@ def limit_training_rows(
 def classification_specs() -> dict:
     """All classification algorithms named in the supplied SC5313 lab plan."""
     return {
+        # KNN: use the nearest examples to predict the class.
         "KNN": {
             "estimator": KNeighborsClassifier(
                 n_neighbors=7, weights="distance", metric="euclidean", n_jobs=-1
@@ -177,6 +178,7 @@ def classification_specs() -> dict:
                 "model__metric": ["euclidean", "manhattan"],
             },
         },
+        # Logistic Regression: use a weighted linear model to separate classes.
         "Logistic Regression": {
             "estimator": LogisticRegression(
                 max_iter=2000, class_weight="balanced", random_state=RANDOM_STATE
@@ -184,11 +186,13 @@ def classification_specs() -> dict:
             "max_rows": None,
             "grid": {"model__C": [0.1, 1.0, 10.0]},
         },
+        # Linear SVM: find a straight boundary between classes.
         "SVM - Linear Kernel": {
             "estimator": SVC(kernel="linear", C=1.0, class_weight="balanced"),
             "max_rows": 8000,
             "grid": {"model__C": [0.5, 1.0, 2.0]},
         },
+        # Polynomial SVM: allow a curved boundary between classes.
         "SVM - Polynomial Kernel": {
             "estimator": SVC(
                 kernel="poly", degree=3, C=1.0, gamma="scale", class_weight="balanced"
@@ -199,6 +203,7 @@ def classification_specs() -> dict:
                 "model__degree": [2, 3],
             },
         },
+        # RBF SVM: learn a flexible non-linear boundary.
         "SVM - RBF Kernel": {
             "estimator": SVC(
                 kernel="rbf", C=1.0, gamma="scale", class_weight="balanced"
@@ -209,12 +214,14 @@ def classification_specs() -> dict:
                 "model__gamma": ["scale", 0.01],
             },
         },
+        # Gaussian Naive Bayes: model numeric values with a normal distribution.
         "Gaussian Naive Bayes": {
             "estimator": GaussianNB(),
             "max_rows": None,
             "grid": {"model__var_smoothing": [1e-9, 1e-8, 1e-7]},
             "balanced_nb_weights": True,
         },
+        # Multinomial Naive Bayes: use non-negative scaled features.
         "Multinomial Naive Bayes": {
             "estimator": MultinomialNB(alpha=1.0, fit_prior=False),
             "max_rows": None,
@@ -222,6 +229,7 @@ def classification_specs() -> dict:
             "multinomial": True,
             "balanced_nb_weights": True,
         },
+        # Decision Tree: learn simple feature rules for each class.
         "Decision Tree": {
             "estimator": DecisionTreeClassifier(
                 min_samples_leaf=2,
@@ -234,6 +242,7 @@ def classification_specs() -> dict:
                 "model__min_samples_leaf": [1, 2, 5],
             },
         },
+        # Random Forest: combine many decision trees for a stable result.
         "Random Forest": {
             "estimator": RandomForestClassifier(
                 n_estimators=200,
@@ -249,6 +258,7 @@ def classification_specs() -> dict:
                 "model__max_depth": [None, 16],
             },
         },
+        # Bagging: train trees on different data samples and combine their votes.
         "Bagging Classifier": {
             "estimator": BaggingClassifier(
                 estimator=DecisionTreeClassifier(
@@ -262,6 +272,7 @@ def classification_specs() -> dict:
             "max_rows": None,
             "grid": {"model__n_estimators": [50, 100]},
         },
+        # AdaBoost: add small trees that focus more on previous mistakes.
         "AdaBoost": {
             "estimator": AdaBoostClassifier(
                 estimator=DecisionTreeClassifier(max_depth=1, random_state=RANDOM_STATE),
@@ -414,7 +425,7 @@ def run_classification(data: pd.DataFrame, output_dir: Path) -> None:
     )
     validation_results.to_csv(output_dir / "classification_validation_results.csv", index=False)
 
-    # Select the model with the lowest validation RMSE, then tune its settings.
+    # Select the classifier with the highest validation Macro F1, then tune it.
     best_name = validation_results.iloc[0]["model"]
     print(f"Selected classifier using validation Macro F1: {best_name}")
     best_spec = specs[best_name]
@@ -441,6 +452,7 @@ def run_classification(data: pd.DataFrame, output_dir: Path) -> None:
         output_dir / "classification_test_classification_report.csv"
     )
 
+    # Save a confusion matrix to show correct and incorrect class predictions.
     labels = sorted(y.unique().tolist())
     matrix = confusion_matrix(y_test, test_predictions, labels=labels)
     pd.DataFrame(
@@ -467,11 +479,13 @@ def run_classification(data: pd.DataFrame, output_dir: Path) -> None:
 def regression_specs() -> dict:
     """Regression algorithms explicitly covered by the lab plan."""
     return {
+        # Linear Regression: predict FRP with a linear relationship.
         "Linear Regression": {
             "estimator": LinearRegression(),
             "max_rows": None,
             "grid": {"model__fit_intercept": [True, False]},
         },
+        # KNN Regression: predict FRP using nearby observations.
         "KNN Regression": {
             "estimator": KNeighborsRegressor(
                 n_neighbors=7, weights="distance", metric="euclidean", n_jobs=-1
@@ -483,6 +497,7 @@ def regression_specs() -> dict:
                 "model__metric": ["euclidean", "manhattan"],
             },
         },
+        # Decision Tree Regression: predict FRP using learned feature rules.
         "Decision Tree Regression": {
             "estimator": DecisionTreeRegressor(
                 max_depth=12, min_samples_leaf=2, random_state=RANDOM_STATE
